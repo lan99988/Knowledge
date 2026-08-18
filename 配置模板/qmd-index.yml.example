@@ -1,0 +1,24 @@
+# qmd 检索引擎配置模板
+# 用法：将本文件复制为仓库根目录下的 `.qmd/index.yml`（注意前面的点号），
+#       然后运行 `qmd doctor` / `qmd` 建立本地向量检索索引。
+#
+# 路径说明：
+#   - 下面使用相对路径，相对于「本配置文件所在目录」（即仓库根）。
+#   - 若你的 qmd 版本要求绝对路径，请把 02-知识图谱 / 91-媒体 换成克隆后的
+#     绝对路径，例如：/home/you/Knowledge/02-知识图谱
+
+collections:
+  wiki:
+    path: 02-知识图谱
+    pattern: "**/*.md"
+  media:
+    path: 91-媒体
+    pattern: "**/*.md"
+    includeByDefault: false
+
+# 以下为本地推理用的 GGUF 模型（首次运行 qmd 会自动从 HuggingFace 下载，
+# 需联网；下载后缓存在本地，约数百 MB）：
+models:
+  embed: hf:ggml-org/embeddinggemma-300M-GGUF/embeddinggemma-300M-Q8_0.gguf
+  generate: hf:tobil/qmd-query-expansion-1.7B-gguf/qmd-query-expansion-1.7B-q4_k_m.gguf
+  rerank: hf:ggml-org/Qwen3-Reranker-0.6B-Q8_0-GGUF/qwen3-reranker-0.6b-q8_0.gguf
