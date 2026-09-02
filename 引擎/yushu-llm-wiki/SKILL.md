@@ -7,6 +7,8 @@ description: Use when the user asks factual questions that may be covered by the
 
 维护知识库根目录（wiki root，即本仓库克隆后的根路径）中可追溯、互联且持续复利的个人知识网络。来源证据以哈希快照保持不可变，正式知识位于中文分类目录，确定性操作使用 `脚本` 中的 Python 工具。
 
+> **路径占位符约定**：`<知识库根>` = 知识库根目录（本仓库克隆后的根路径）；`<引擎路径>` = 含 `脚本/` 的 yushu-llm-wiki 引擎目录——克隆本仓库时为 `<知识库根>\引擎\yushu-llm-wiki`，作为 skill 安装时为其 skill 目录。
+
 ## 主动查询
 
 回答事实性问题或用户提到一个主题时：

@@ -2,6 +2,8 @@
 
 依据：知识粒度契约 v1「速查页豁免」+ 审计清单（正文<60词但含数字与行号引用）。
 用法：python 批量标记速查页.py [--dry-run]
+注意：一次性维护脚本。路径相对当前工作目录派生——请在知识库根目录运行
+（02-知识图谱 与 03-输出 均位于知识库根下）。
 """
 from __future__ import annotations
 
@@ -11,8 +13,9 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
-WIKI = Path(r"<知识库根>\02-知识图谱")
-LISTFILE = Path(r"<知识库根>\03-输出\补缺清单-2026-08-16.md")
+ROOT = Path.cwd()
+WIKI = ROOT / "02-知识图谱"
+LISTFILE = ROOT / "03-输出" / "补缺清单-2026-08-16.md"
 CHANGE_ROOT = WIKI / ".llm-wiki" / "变更记录"
 AGENT = "WorkBuddy-甲乙簿(批量标记速查页)"
 REASON = "知识粒度契约 v1 速查页豁免：正文<60词但含数字与行号引用，属速查形态，显式标记 page_type: quick-reference"

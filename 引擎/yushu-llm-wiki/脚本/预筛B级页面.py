@@ -4,6 +4,8 @@
 对每个 B 级页面，比较「素材包中的数值/术语」与「页面正文」的覆盖情况，
 输出三档结论：需补 / 部分补 / 已完整（或 accepted-reason）。
 缺失数值清单可直接作为补写素材。
+注意：一次性维护脚本。路径相对当前工作目录派生——请在知识库根目录运行
+（02-知识图谱 与 03-输出 均位于知识库根下）。
 """
 import re
 import sys
@@ -12,9 +14,10 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from wiki_core import page_body  # noqa: E402
 
-MATERIAL = Path(r"<知识库根>\03-输出\B级补写素材包.md")
-WIKI = Path(r"<知识库根>\02-知识图谱")
-OUT = Path(r"<知识库根>\03-输出\B级预筛-2026-08-16.md")
+ROOT = Path.cwd()
+MATERIAL = ROOT / "03-输出" / "B级补写素材包.md"
+WIKI = ROOT / "02-知识图谱"
+OUT = ROOT / "03-输出" / "B级预筛-2026-08-16.md"
 
 # 已补写/已处理的页面（批次1+2 + 速查标记），预筛排除
 DONE = {

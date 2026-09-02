@@ -32,12 +32,12 @@ class MigrationTests(unittest.TestCase):
 
     def test_qmd_path_replacement_accepts_windows_backslashes(self):
         text = 'collections:\n  wiki:\n    path: D:\\Old\\Wiki\n    pattern: "**/*.md"\n'
-        updated = _replace_qmd_path(text, Path("<知识库根>"))
-        self.assertIn(r"path: <知识库根>\02-知识图谱", updated)
+        updated = _replace_qmd_path(text, Path("D:/FakeRoot"))
+        self.assertIn(r"path: D:\FakeRoot\02-知识图谱", updated)
 
     @patch("迁移目录.subprocess.run")
     def test_junction_creation_does_not_decode_command_output(self, run):
-        _create_junction(Path("<知识库根>/Clippings"), Path("<知识库根>/01-原始资料/网页剪藏"))
+        _create_junction(Path("D:/FakeRoot/Clippings"), Path("D:/FakeRoot/01-原始资料/网页剪藏"))
         kwargs = run.call_args.kwargs
         self.assertNotIn("text", kwargs)
         self.assertNotIn("encoding", kwargs)

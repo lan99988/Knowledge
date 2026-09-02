@@ -1,11 +1,16 @@
 # -*- coding: utf-8 -*-
-"""统计 B 级页面来源分布，生成补写工作簿（每页 + 来源 + 素材定位）。"""
+"""统计 B 级页面来源分布，生成补写工作簿（每页 + 来源 + 素材定位）。
+
+注意：一次性维护脚本。路径相对当前工作目录派生——请在知识库根目录运行
+（02-知识图谱 与 03-输出 均位于知识库根下）。
+"""
 import re
 from collections import Counter
 from pathlib import Path
 
-wiki = Path(r"<知识库根>\02-知识图谱")
-audit = Path(r"<知识库根>\03-输出\知识粒度审计-2026-08-16.md").read_text(encoding="utf-8")
+ROOT = Path.cwd()
+wiki = ROOT / "02-知识图谱"
+audit = (ROOT / "03-输出" / "知识粒度审计-2026-08-16.md").read_text(encoding="utf-8")
 
 sec_b = re.search(r"## B 级.*?(?=## C 级)", audit, re.S)
 rows = []
@@ -44,6 +49,6 @@ lines = ["# B 级补写工作簿", "", f"- B 级页面：{len(rows)}", "", "| �
 for rel in rows:
     srcs = mapping.get(rel, ["(无)"])
     lines.append(f"| {rel} | {'; '.join(srcs)} | 见对应摄取分析文档 |")
-out = Path(r"<知识库根>\03-输出\B级补写工作簿.md")
+out = ROOT / "03-输出" / "B级补写工作簿.md"
 out.write_text("\n".join(lines), encoding="utf-8")
 print("工作簿输出:", out)

@@ -12,7 +12,7 @@ from wiki_core import PAGE_TYPE_DIRS, default_paths, hash_file, parse_frontmatte
 
 class CoreTests(unittest.TestCase):
     def test_default_paths_are_chinese(self):
-        paths = default_paths(Path("<知识库根>"))
+        paths = default_paths(Path("D:/FakeRoot"))
         self.assertEqual(paths.raw.name, "01-原始资料")
         self.assertEqual(paths.wiki.name, "02-知识图谱")
         self.assertEqual(paths.output.name, "03-输出")
