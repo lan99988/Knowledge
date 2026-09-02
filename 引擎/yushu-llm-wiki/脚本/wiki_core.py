@@ -66,6 +66,54 @@ ENUMS = {
     "visibility": {"private", "shareable"},
 }
 
+# ─────────────────────────────────────────────────────────────────────────
+# 模块 / 命名空间注册表
+# 知识库可能包含多个相互独立的一级模块（如医学领域模块、其它业务模块、原始资料）。
+# 每个模块声明：唯一 id、顶级目录 root、所用 schema、命名空间类别 namespace_kind、
+# 以及是否套用医学域的「type 必须位于 PAGE_TYPE_DIRS 对应目录」位置规则。
+# namespace_kind:
+#   - "wiki"：经过 schema 编译的知识层，执行 Wiki Page schema 校验。
+#   - "raw" ：原始资料（source of truth），不执行 Wiki Page schema 校验，
+#             仅做文件完整性 + 哈希等 RAW 级检查。
+# 新增模块只需在此登记一条，禁止在代码里写 `if path.startswith("21-...")` 特例。
+# ─────────────────────────────────────────────────────────────────────────
+MODULE_REGISTRY = {
+    "medical_knowledge": {
+        "root": "02-知识图谱",
+        "schema": "medical",
+        "namespace_kind": "wiki",
+        "medical_position_rule": True,   # 医学域：type ↔ 目录 强耦合
+    },
+    # 需要记录类型强制的自建模块（如要求 person 页必须声明 record_type）可在
+    # 登记时追加 "record_required_types" 与 "record_type_enum"，
+    # 校验逻辑见 validate_page（模块级必填字段）。
+    "raw": {
+        "root": "01-原始资料",
+        "schema": "raw",
+        "namespace_kind": "raw",         # 原始资料：source of truth，不执行 Wiki Page schema
+        "medical_position_rule": False,
+    },
+}
+
+
+def module_for_path(wiki_root: Path | str, relative_path: str) -> dict | None:
+    """根据 wiki_root + 页面相对路径推断页面所属模块配置。
+
+    无论以整个知识库还是以某个已登记模块的根目录
+    （例如 `<kb-root>\02-知识图谱` 或其它模块目录）作为 wiki_root 运行检查器，
+    只要路径中（含 root 自身）出现某个已注册模块的 root 目录名，即归该模块。
+    未命中任何模块时返回 None，按医学域默认处理（套用位置规则），
+    以兼容根目录下的散落页面等历史行为。
+    """
+    root_parts = Path(wiki_root).resolve().parts
+    rel_parts = Path(relative_path).parts
+    all_parts = root_parts + rel_parts
+    for cfg in MODULE_REGISTRY.values():
+        if cfg["root"] in all_parts:
+            return cfg
+    return None
+
+
 WIKILINK_RE = re.compile(r"\[\[([^\]|#]+)(?:#[^\]|]+)?(?:\|[^\]]+)?\]\]")
 FENCED_CODE_RE = re.compile(r"(?:```|~~~).*?(?:```|~~~)", re.DOTALL)
 INLINE_CODE_RE = re.compile(r"`[^`\n]*`")
@@ -104,6 +152,7 @@ class PageRecord:
     aliases: tuple[str, ...]
     summary: str
     modified: str
+    is_raw: bool = False
 
 
 def default_paths(base: Path | str) -> KnowledgePaths:
@@ -189,6 +238,14 @@ def parse_frontmatter(path: Path) -> dict[str, Any]:
     return metadata
 
 
+def parse_frontmatter_safe(path: Path) -> dict[str, Any]:
+    """同 parse_frontmatter，但 frontmatter 缺失/损坏时返回空 dict 而非抛错。"""
+    try:
+        return parse_frontmatter(path)
+    except FrontmatterError:
+        return {}
+
+
 def page_body(path: Path) -> str:
     text = path.read_text(encoding="utf-8")
     lines = text.splitlines()
@@ -204,7 +261,7 @@ def page_links(path: Path) -> set[str]:
     text = FENCED_CODE_RE.sub("", page_body(path))
     text = INLINE_CODE_RE.sub("", text)
     links = {link.strip() for link in WIKILINK_RE.findall(text) if link.strip()}
-    metadata = parse_frontmatter(path)
+    metadata = parse_frontmatter_safe(path)
     for field in ("sources", "related"):
         for value in _as_tuple(metadata.get(field)):
             link = value.strip()
@@ -233,7 +290,31 @@ def collect_pages(wiki_root: Path | str) -> list[PageRecord]:
             continue
         if relative.parts and relative.parts[0] == "91-媒体":
             continue
-        metadata = parse_frontmatter(path)
+        module = module_for_path(root, relative.as_posix())
+        is_raw = bool(module and module.get("namespace_kind") == "raw")
+        if is_raw:
+            # RAW 命名空间：source of truth，不执行 Wiki Page schema 解析/校验。
+            pages.append(
+                PageRecord(
+                    path=path,
+                    relative_path=relative.as_posix(),
+                    slug=path.stem,
+                    title="",
+                    page_type="",
+                    scope="",
+                    status="",
+                    language="",
+                    confidence="",
+                    domains=(),
+                    tags=(),
+                    aliases=(),
+                    summary="",
+                    modified="",
+                    is_raw=True,
+                )
+            )
+            continue
+        metadata = parse_frontmatter_safe(path)
         pages.append(
             PageRecord(
                 path=path,
@@ -250,14 +331,34 @@ def collect_pages(wiki_root: Path | str) -> list[PageRecord]:
                 aliases=_as_tuple(metadata.get("aliases")),
                 summary=str(metadata.get("summary", "")),
                 modified=str(metadata.get("modified", "")),
+                is_raw=False,
             )
         )
     return pages
 
 
-def validate_page(page: PageRecord) -> list[str]:
+def validate_page(
+    page: PageRecord, wiki_root: Path | str | None = None
+) -> tuple[list[str], list[str]]:
+    """校验单页。返回 (errors, skipped)。
+
+    errors：阻断级错误（缺字段、枚举非法、医学域位置规则违例、模块必填字段缺失）。
+    skipped：因命名空间不适用而被跳过的检查（不计入失败，仅作透明呈现）。
+
+    RAW 命名空间由 check_wiki 路由到 validate_raw_page，此处直接放行。
+    """
+    if page.is_raw:
+        return [], []
+
     errors: list[str] = []
-    metadata = parse_frontmatter(page.path)
+    skipped: list[str] = []
+    try:
+        metadata = parse_frontmatter(page.path)
+    except FrontmatterError as exc:
+        return [f"{page.relative_path}: 缺少前置元数据（{exc}）"], []
+
+    module = module_for_path(wiki_root, page.relative_path) if wiki_root is not None else None
+
     for field in REQUIRED_FIELDS:
         if field not in metadata:
             errors.append(f"{page.relative_path}: 缺少字段 {field}")
@@ -265,19 +366,62 @@ def validate_page(page: PageRecord) -> list[str]:
         value = metadata.get(field)
         if value is not None and value not in allowed:
             errors.append(f"{page.relative_path}: {field} 的值 {value!r} 无效")
+
+    # 模块级必填字段（若模块登记了 record_required_types，对应页面类型必须声明 record_type）
+    if module is not None:
+        req_types = module.get("record_required_types") or []
+        if page.page_type in req_types:
+            rt = metadata.get("record_type")
+            if rt is None:
+                errors.append(
+                    f"{page.relative_path}: 缺少字段 record_type"
+                    f"（{page.page_type} 页在该模块中必须声明记录类型）"
+                )
+            elif rt not in module.get("record_type_enum", set()):
+                errors.append(f"{page.relative_path}: record_type 的值 {rt!r} 不在模块枚举内")
+
     expected_dir = PAGE_TYPE_DIRS.get(page.page_type)
-    if expected_dir and Path(page.relative_path).parts[0] != expected_dir:
-        errors.append(f"{page.relative_path}: type={page.page_type} 应位于 {expected_dir}")
-    return errors
+    if expected_dir:
+        top = Path(page.relative_path).parts[0] if Path(page.relative_path).parts else ""
+        if top != expected_dir:
+            # 医学域「type ↔ 目录」位置规则：仅在页面属于套用该规则的命名空间时生效。
+            applies = module is None or module.get("medical_position_rule", True)
+            if applies:
+                errors.append(f"{page.relative_path}: type={page.page_type} 应位于 {expected_dir}")
+            else:
+                schema = module["schema"] if module else "unknown"
+                skipped.append(
+                    f"{page.relative_path}: type={page.page_type} 位置规则不适用"
+                    f"（命名空间 {schema} 不套用医学域位置规则，已跳过）"
+                )
+    return errors, skipped
+
+
+def validate_raw_page(page: PageRecord) -> list[str]:
+    """RAW 命名空间校验：仅文件完整性 + 哈希，不执行 Wiki Page schema。"""
+    try:
+        digest = hash_file(page.path)
+        size = page.path.stat().st_size
+    except OSError as exc:
+        return [f"{page.relative_path}: RAW 文件完整性失败：{exc}"]
+    return [
+        f"{page.relative_path}: RAW 命名空间，跳过 Wiki Page schema 校验"
+        f"（仅文件完整性：{size} 字节，sha256:{digest[:12]}…）"
+    ]
 
 
 def find_broken_links(wiki_root: Path | str) -> dict[str, list[str]]:
     pages = collect_pages(wiki_root)
-    valid: set[str] = {page.slug for page in pages}
+    valid: set[str] = set()
     for page in pages:
+        if page.is_raw:
+            continue
+        valid.add(page.slug)
         valid.update(alias for alias in page.aliases if alias)
     broken: dict[str, list[str]] = {}
     for page in pages:
+        if page.is_raw:
+            continue
         missing = sorted(link for link in page_links(page.path) if link not in valid)
         if missing:
             broken[page.slug] = missing
@@ -288,8 +432,14 @@ def find_orphans(wiki_root: Path | str) -> list[str]:
     pages = collect_pages(wiki_root)
     incoming: set[str] = set()
     for page in pages:
+        if page.is_raw:
+            continue
         incoming.update(page_links(page.path))
-    return sorted(page.slug for page in pages if page.page_type != "source" and page.slug not in incoming)
+    return sorted(
+        page.slug
+        for page in pages
+        if not page.is_raw and page.page_type != "source" and page.slug not in incoming
+    )
 
 
 def hash_file(path: Path | str) -> str:
@@ -384,7 +534,7 @@ def _sync_schema_copy(wiki_root: Path) -> Path:
 
 def build_index(wiki_root: Path | str) -> Path:
     root = Path(wiki_root)
-    pages = collect_pages(root)
+    pages = [page for page in collect_pages(root) if not page.is_raw]
     duplicates: dict[str, int] = {}
     for page in pages:
         duplicates[page.slug] = duplicates.get(page.slug, 0) + 1
@@ -469,9 +619,11 @@ def detect_compression_issues(wiki_root: Path | str) -> list[str]:
     by_slug = {page.slug: page for page in pages}
     warnings: list[str] = []
     for page in pages:
+        if page.is_raw:
+            continue
         if page.page_type not in SLOT_PAGE_TYPES:
             continue
-        metadata = parse_frontmatter(page.path)
+        metadata = parse_frontmatter_safe(page.path)
         if metadata.get("page_type") in ("quick-reference", "navigation"):
             continue
         body = page_body(page.path)
@@ -510,9 +662,16 @@ def check_wiki(wiki_root: Path | str) -> dict[str, Any]:
     root = Path(wiki_root)
     pages = collect_pages(root)
     errors: list[str] = []
+    skipped: list[str] = []
+    skipped_raw: list[str] = []
     slug_counts: dict[str, int] = {}
     for page in pages:
-        errors.extend(validate_page(page))
+        if page.is_raw:
+            skipped_raw.extend(validate_raw_page(page))
+            continue
+        page_errors, page_skipped = validate_page(page, wiki_root)
+        errors.extend(page_errors)
+        skipped.extend(page_skipped)
         slug_counts[page.slug] = slug_counts.get(page.slug, 0) + 1
     for slug, count in slug_counts.items():
         if count > 1:
@@ -520,6 +679,8 @@ def check_wiki(wiki_root: Path | str) -> dict[str, Any]:
     return {
         "pages": len(pages),
         "errors": errors,
+        "skipped": skipped,                # 命名空间不适用（位置规则被模块豁免）
+        "skipped_raw": skipped_raw,        # RAW 命名空间：仅文件完整性校验
         "broken_links": find_broken_links(root),
         "orphans": find_orphans(root),
         "compression_warnings": detect_compression_issues(root),
